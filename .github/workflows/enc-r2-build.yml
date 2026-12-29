@@ -15,8 +15,9 @@ jobs:
     timeout-minutes: 45
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      PLATFORMIO_CORE_DIR: ${{ runner.temp }}/pio-enc-r2
     steps:
+      - name: Isolate PlatformIO files
+        run: echo "PLATFORMIO_CORE_DIR=$RUNNER_TEMP/pio-enc-r2" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
