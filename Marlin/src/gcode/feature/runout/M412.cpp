@@ -40,6 +40,20 @@
  *  L<linear> : Missing motion length to consider a jam
  */
 void GcodeSuite::M412() {
+  // ENC-R3 diagnostics: read-only GPIO snapshot for the S1 F401 runout input.
+  #if MB(CREALITY_V24S1_301F4) && HAS_PROUI_RUNOUT_SENSOR
+    if (parser.seen_test('V')) {
+      static_assert(FIL_RUNOUT1_PIN == PC15, "ENC-R3 diagnostic expects PC15");
+      const bool raw = READ(FIL_RUNOUT1_PIN);
+      const bool active = PRO_data.Runout_active_state;
+      const uint8_t mode = (GPIOC->MODER >> 30) & 3U;
+      const uint8_t pull = (GPIOC->PUPDR >> 30) & 3U;
+      SERIAL_ECHOLNPGM("ENC-R3 PC15 raw=", int(raw), " active=", int(active),
+        " interpreted=", int(raw == active), " enabled=", int(runout.enabled),
+        " mode=", mode, " pull=", pull);
+      return; // Never run reset/enable/distance/pin configuration setters here.
+    }
+  #endif
   if (parser.seen("RS"
     TERN_(HAS_FILAMENT_RUNOUT_DISTANCE, "D")
     TERN_(HOST_ACTION_COMMANDS, "H")
