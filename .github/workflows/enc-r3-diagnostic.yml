@@ -1,0 +1,51 @@
+name: ENC-R3 F401 read-only diagnostic build
+on:
+  pull_request:
+    branches: [firmware/enc-r2-20260106]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: >-
+      github.repository == 'orkunakca/Ender3V2S1' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'firmware/enc-r3-diagnostic-20260106'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Isolate PlatformIO files
+        run: echo "PLATFORMIO_CORE_DIR=$RUNNER_TEMP/pio-enc-r3" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Source and encoder regression
+        run: |
+          python .github/scripts/enc-r3/check_source.py "$BASE_SHA"
+          python .github/scripts/enc-r2/test_encoder.py
+          g++ -std=c++17 -Wall -Wextra -Werror .github/scripts/enc-r2/test_encoder.cpp -o "$RUNNER_TEMP/encoder-regression"
+          "$RUNNER_TEMP/encoder-regression"
+      - name: Install PlatformIO
+        run: python -m pip install platformio==6.2.0
+      - name: Build exact F401 environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m platformio run -e STM32F401RC_creality -j 2 2>&1 | tee "$RUNNER_TEMP/enc-r3-build.log"
+          python -m platformio pkg list -e STM32F401RC_creality > "$RUNNER_TEMP/enc-r3-packages.txt"
+      - name: Verify candidate binary and ELF
+        run: python .github/scripts/enc-r3/check_build.py "$RUNNER_TEMP/enc-r3-build.log" "$RUNNER_TEMP/enc-r3-packages.txt" "$RUNNER_TEMP/enc-r3-artifact"
+      - name: Upload compile-verified candidate (not hardware-tested)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ENC-R3-F401-build-candidate
+          path: ${{ runner.temp }}/enc-r3-artifact/
+          if-no-files-found: error
+          retention-days: 7
