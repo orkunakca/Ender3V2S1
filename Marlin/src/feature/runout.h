@@ -131,7 +131,17 @@ class TFilamentMonitor : public FilamentMonitorBase {
 
     #if HAS_FILAMENT_RUNOUT_DISTANCE
       static float& runout_distance() { return response.runout_distance_mm; }
-      static void set_runout_distance(const float mm) { response.runout_distance_mm = mm; }
+      static void set_runout_distance(const float mm) {
+        #if MB(CREALITY_V24S1_301F4)
+          response.rebase_runout_distance(mm);
+        #else
+          response.runout_distance_mm = mm;
+        #endif
+      }
+      #if MB(CREALITY_V24S1_301F4)
+        static float remaining_runout_mm(const uint8_t extruder) { return response.remaining_mm(extruder); }
+        static bool pending_runout_reset(const uint8_t extruder) { return response.reset_pending(extruder); }
+      #endif
     #endif
 
     // Handle a block completion. RunoutResponseDelayed uses this to
@@ -421,8 +431,34 @@ class FilamentSensorBase {
         TERN_(FILAMENT_SWITCH_AND_MOTION, ignore_motion = ignore);
       }
 
+      #if MB(CREALITY_V24S1_301F4)
+        // Preserve the signed extrusion/retraction offset when the configured
+        // distance changes, including EEPROM load and menu changes.
+        static void rebase_runout_distance(const float mm) {
+          CRITICAL_SECTION_START();
+          const float delta = mm - runout_distance_mm;
+          runout_distance_mm = mm;
+          for (uint8_t i = 0; i < NUM_RUNOUT_SENSORS; ++i)
+            mm_countdown.runout[i] += delta;
+          CRITICAL_SECTION_END();
+        }
+        static float remaining_mm(const uint8_t extruder) { return mm_countdown.runout[extruder]; }
+        static bool reset_pending(const uint8_t extruder) { return mm_countdown.runout_reset[extruder]; }
+      #endif
+
       static void reset() {
-        for (uint8_t i = 0; i < NUM_RUNOUT_SENSORS; ++i) filament_present(i);
+        #if MB(CREALITY_V24S1_301F4)
+          // Explicit reset must not retain the previous runout distance.
+          // Ordinary filament_present() still compensates retractions.
+          CRITICAL_SECTION_START();
+          for (uint8_t i = 0; i < NUM_RUNOUT_SENSORS; ++i) {
+            mm_countdown.runout[i] = runout_distance_mm;
+            mm_countdown.runout_reset.clear(i);
+          }
+          CRITICAL_SECTION_END();
+        #else
+          for (uint8_t i = 0; i < NUM_RUNOUT_SENSORS; ++i) filament_present(i);
+        #endif
         #if ENABLED(FILAMENT_SWITCH_AND_MOTION)
           for (uint8_t i = 0; i < NUM_MOTION_SENSORS; ++i) filament_motion_present(i);
         #endif
