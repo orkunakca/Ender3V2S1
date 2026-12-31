@@ -40,17 +40,25 @@
  *  L<linear> : Missing motion length to consider a jam
  */
 void GcodeSuite::M412() {
-  // ENC-R3 diagnostics: read-only GPIO snapshot for the S1 F401 runout input.
+  // ENC-R4 diagnostics: read-only GPIO snapshot for the S1 F401 runout input.
   #if MB(CREALITY_V24S1_301F4) && HAS_PROUI_RUNOUT_SENSOR
     if (parser.seen_test('V')) {
-      static_assert(FIL_RUNOUT1_PIN == PC15, "ENC-R3 diagnostic expects PC15");
+      static_assert(FIL_RUNOUT1_PIN == PC15, "ENC-R4 diagnostic expects PC15");
       const bool raw = READ(FIL_RUNOUT1_PIN);
       const bool active = PRO_data.Runout_active_state;
       const uint8_t mode = (GPIOC->MODER >> 30) & 3U;
       const uint8_t pull = (GPIOC->PUPDR >> 30) & 3U;
-      SERIAL_ECHOLNPGM("ENC-R3 PC15 raw=", int(raw), " active=", int(active),
+      SERIAL_ECHOLNPGM("ENC-R4 PC15 raw=", int(raw), " active=", int(active),
         " interpreted=", int(raw == active), " enabled=", int(runout.enabled),
         " mode=", mode, " pull=", pull);
+      #if HAS_FILAMENT_RUNOUT_DISTANCE
+        SERIAL_ECHOLNPGM("ENC-R4 monitor=", int(should_monitor_runout()),
+          " latched=", int(runout.filament_ran_out),
+          " motion=", int(PRO_data.FilamentMotionSensor),
+          " distance=", runout.runout_distance(),
+          " remaining=", runout.remaining_runout_mm(0),
+          " pending=", int(runout.pending_runout_reset(0)));
+      #endif
       return; // Never run reset/enable/distance/pin configuration setters here.
     }
   #endif
@@ -62,10 +70,18 @@ void GcodeSuite::M412() {
       if (parser.seen('H')) runout.host_handling = parser.value_bool();
     #endif
     const bool seenR = parser.seen_test('R'), seenS = parser.seen('S');
-    if (seenR || seenS) runout.reset();
-    if (seenS) runout.enabled = parser.value_bool();
-    #if HAS_FILAMENT_RUNOUT_DISTANCE
+    #if MB(CREALITY_V24S1_301F4) && HAS_FILAMENT_RUNOUT_DISTANCE
+      // Read S before moving the parser to D; reset using the new distance.
+      const bool enable = seenS && parser.value_bool();
       if (parser.seenval('D')) runout.set_runout_distance(parser.value_linear_units());
+      if (seenR || seenS) runout.reset();
+      if (seenS) runout.enabled = enable;
+    #else
+      if (seenR || seenS) runout.reset();
+      if (seenS) runout.enabled = parser.value_bool();
+      #if HAS_FILAMENT_RUNOUT_DISTANCE
+        if (parser.seenval('D')) runout.set_runout_distance(parser.value_linear_units());
+      #endif
     #endif
     #if ENABLED(FILAMENT_SWITCH_AND_MOTION)
       if (parser.seenval('L')) runout.set_motion_distance(parser.value_linear_units());

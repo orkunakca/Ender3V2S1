@@ -1,0 +1,46 @@
+name: ENC-R4 F401 runout countdown build
+on:
+  push:
+    branches: [firmware/enc-r4-runout-20260106]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'orkunakca/Ender3V2S1' && github.ref == 'refs/heads/firmware/enc-r4-runout-20260106'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Isolate PlatformIO files
+        run: echo "PLATFORMIO_CORE_DIR=$RUNNER_TEMP/pio-enc-r4" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Scope, runout and encoder regression
+        run: |
+          python .github/scripts/enc-r4/check_source.py f4f30c3b18658c2c5871e5e2aee9dc257490a235
+          python .github/scripts/enc-r4/test_runout.py
+          python .github/scripts/enc-r2/test_encoder.py
+          g++ -std=c++17 -Wall -Wextra -Werror .github/scripts/enc-r2/test_encoder.cpp -o "$RUNNER_TEMP/encoder-regression"
+          "$RUNNER_TEMP/encoder-regression"
+      - name: Install PlatformIO
+        run: python -m pip install platformio==6.2.0
+      - name: Build exact F401 environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m platformio run -e STM32F401RC_creality -j 2 2>&1 | tee "$RUNNER_TEMP/enc-r4-build.log"
+          python -m platformio pkg list -e STM32F401RC_creality > "$RUNNER_TEMP/enc-r4-packages.txt"
+      - name: Verify candidate binary and ELF
+        run: python .github/scripts/enc-r4/check_build.py "$RUNNER_TEMP/enc-r4-build.log" "$RUNNER_TEMP/enc-r4-packages.txt" "$RUNNER_TEMP/enc-r4-artifact"
+      - name: Upload compile-verified candidate (not hardware-tested)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ENC-R4-F401-build-candidate
+          path: ${{ runner.temp }}/enc-r4-artifact/
+          if-no-files-found: error
+          retention-days: 7
